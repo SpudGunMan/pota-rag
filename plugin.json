@@ -1,0 +1,17 @@
+{
+  "id": "pota-ragtime",
+  "name": "POTA",
+  "version": "0.3.0",
+  "api": 1,
+  "app": 61441,
+  "run": [
+    "python3",
+    "run.py"
+  ],
+  "start": "when_needed",
+  "uses": [
+    "broadcast",
+    "menu",
+    "tabs"
+  ]
+}
