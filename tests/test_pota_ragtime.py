@@ -735,6 +735,136 @@ class QsoLog(unittest.TestCase):
         self.assertIsNone(entry)
         self.assertEqual(error, "no-call")
 
+    def test_log_qso_fills_freq_and_rst_from_state(self):
+        fake, plugin = started(
+            self, call="AG7EW", locator="CN85pm", app=APP,
+            desk_read=True,
+            desk={
+                "rig": {"dial_hz": 7110000},
+                "gear": {"path_snr_db": 8.0, "snr_from": "N0CALL"},
+                "stations": [{"call": "N0CALL", "snr_db": 6.5}],
+            },
+        )
+        open_tab(fake)
+        fake.invoke_menu("log-qso", "N0CALL")
+        fake.pump()
+        self.assertEqual(len(plugin.qsos), 1)
+        entry = plugin.qsos[0]
+        self.assertEqual(entry["freq"], "7.110")
+        self.assertEqual(entry["rst_sent"], "+8.0 dB")
+        self.assertEqual(entry["rst_rcvd"], "+6.5 dB")
+        self.assertEqual(fake.notes[-1][1], "Logged QSO with N0CALL")
+        table = qso_table(fake.tabs[TAB])
+        self.assertEqual(len(table["rows"]), 1)
+        self.assertEqual(
+            table["rows"][0]["cells"],
+            ["N0CALL", "2026-11-28 22:30Z", "7.110", "+8.0 dB", "+6.5 dB", "US-TEST1"],
+        )
+
+    def test_log_qso_leaves_rst_sent_empty_when_path_snr_is_set_by_another_station(self):
+        fake, plugin = started(
+            self, call="AG7EW", locator="CN85pm", app=APP,
+            desk_read=True,
+            desk={
+                "gear": {"path_snr_db": 8.0, "snr_from": "KB1AA2"},
+                "stations": [{"call": "N0CALL", "snr_db": 6.5}],
+            },
+        )
+        open_tab(fake)
+        fake.invoke_menu("log-qso", "N0CALL")
+        fake.pump()
+        entry = plugin.qsos[0]
+        self.assertEqual(entry["rst_sent"], "")
+        self.assertEqual(entry["rst_rcvd"], "+6.5 dB")
+
+    def test_log_qso_leaves_rst_sent_empty_when_gear_has_no_snr_from(self):
+        fake, plugin = started(
+            self, call="AG7EW", locator="CN85pm", app=APP,
+            desk_read=True,
+            desk={
+                "gear": {"path_snr_db": 8.0},
+                "stations": [{"call": "N0CALL", "snr_db": 6.5}],
+            },
+        )
+        open_tab(fake)
+        fake.invoke_menu("log-qso", "N0CALL")
+        fake.pump()
+        entry = plugin.qsos[0]
+        self.assertEqual(entry["rst_sent"], "")
+        self.assertEqual(entry["rst_rcvd"], "+6.5 dB")
+
+    def test_log_qso_matches_snr_from_case_insensitively(self):
+        fake, plugin = started(
+            self, call="AG7EW", locator="CN85pm", app=APP,
+            desk_read=True,
+            desk={
+                "gear": {"path_snr_db": 8.0, "snr_from": "n0call"},
+                "stations": [{"call": "N0CALL", "snr_db": 6.5}],
+            },
+        )
+        open_tab(fake)
+        fake.invoke_menu("log-qso", "N0CALL")
+        fake.pump()
+        entry = plugin.qsos[0]
+        self.assertEqual(entry["rst_sent"], "+8.0 dB")
+
+    def test_log_qso_leaves_columns_empty_when_state_comes_back_empty(self):
+        fake, plugin = started(
+            self, call="AG7EW", locator="CN85pm", app=APP, desk_read=True, desk={}
+        )
+        open_tab(fake)
+        fake.invoke_menu("log-qso", "N0CALL")
+        fake.pump()
+        self.assertEqual(len(plugin.qsos), 1)
+        entry = plugin.qsos[0]
+        self.assertEqual((entry["freq"], entry["rst_sent"], entry["rst_rcvd"]), ("", "", ""))
+
+    def test_log_qso_handles_null_sections(self):
+        fake, plugin = started(
+            self, call="AG7EW", locator="CN85pm", app=APP,
+            desk_read=True,
+            desk={"rig": None, "gear": None, "stations": []},
+        )
+        open_tab(fake)
+        fake.invoke_menu("log-qso", "N0CALL")
+        fake.pump()
+        entry = plugin.qsos[0]
+        self.assertEqual((entry["freq"], entry["rst_sent"], entry["rst_rcvd"]), ("", "", ""))
+
+    def test_log_qso_matches_the_station_call_case_insensitively(self):
+        fake, plugin = started(
+            self, call="AG7EW", locator="CN85pm", app=APP,
+            desk_read=True,
+            desk={"stations": [{"call": "n0call", "snr_db": -2.5}]},
+        )
+        open_tab(fake)
+        fake.invoke_menu("log-qso", "N0CALL")
+        fake.pump()
+        self.assertEqual(plugin.qsos[0]["rst_rcvd"], "-2.5 dB")
+
+    def test_log_qso_leaves_rst_rcvd_empty_when_station_is_missing(self):
+        fake, plugin = started(
+            self, call="AG7EW", locator="CN85pm", app=APP,
+            desk_read=True,
+            desk={"stations": [{"call": "KB1AA2", "snr_db": 4.0}]},
+        )
+        open_tab(fake)
+        fake.invoke_menu("log-qso", "N0CALL")
+        fake.pump()
+        self.assertEqual(plugin.qsos[0]["rst_rcvd"], "")
+
+    def test_format_helpers(self):
+        from pota_ragtime import qso_log
+        self.assertEqual(qso_log.format_freq_mhz(7110000), "7.110")
+        self.assertEqual(qso_log.format_freq_mhz("14000000"), "14.000")
+        self.assertEqual(qso_log.format_freq_mhz(0), "")
+        self.assertEqual(qso_log.format_freq_mhz(None), "")
+        self.assertEqual(qso_log.format_freq_mhz("not-a-number"), "")
+        self.assertEqual(qso_log.format_rst_db(8.0), "+8.0 dB")
+        self.assertEqual(qso_log.format_rst_db(-2.5), "-2.5 dB")
+        self.assertEqual(qso_log.format_rst_db(None), "")
+        self.assertEqual(qso_log.format_rst_db("nope"), "")
+
     def test_adif_record_follows_pota_conventions(self):
         fake, plugin = started(self, call="AG7EW", locator="CN85pm", app=APP)
         from pota_ragtime import qso_log
@@ -777,6 +907,18 @@ class QsoLog(unittest.TestCase):
         self.assertIn("<CALL:6>N0CALL", text)
         self.assertIn("<CALL:6>KB1AA2", text)
         self.assertEqual(text.count("<EOR>"), 2)
+
+    def test_adif_record_writes_rst_sent_and_rcvd(self):
+        fake, plugin = started(self, call="AG7EW", locator="CN85pm", app=APP)
+        from pota_ragtime import qso_log
+        entry, error = qso_log.add_entry(
+            plugin, "N0CALL", now=1795905000,
+            rst_sent="+8.0 dB", rst_rcvd="+6.5 dB",
+        )
+        self.assertIsNone(error)
+        text = qso_log.adif_record(entry)
+        self.assertIn("<RST_SENT:7>+8.0 dB", text)
+        self.assertIn("<RST_RCVD:7>+6.5 dB", text)
 
     def test_adif_text_with_no_entries_is_header_only(self):
         from pota_ragtime import qso_log

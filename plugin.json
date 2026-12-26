@@ -1,7 +1,7 @@
 {
   "id": "pota-ragtime",
   "name": "POTA",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "api": 1,
   "app": 61441,
   "run": [
@@ -13,5 +13,6 @@
     "broadcast",
     "menu",
     "tabs"
-  ]
+  ],
+  "desk": "read"
 }

@@ -26,7 +26,7 @@ from .parks import (
 
 APP = 0xF001
 NAME = "POTA"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 TAB = "pota"
 
 _COLUMNS = [ui.column("Park"), ui.column("Grid"), ui.column("km", "right"), ui.column("Ref")]
@@ -183,13 +183,40 @@ def _open_pota(plugin):
     plugin.open_tab(TAB, focus=True, **_layout(plugin))
 
 
-def _log_qso(plugin, call):
-    """Log a QSO for the clicked callsign, then refresh the tab."""
+def _state_values(call, state):
+    """(freq, rst_sent, rst_rcvd) from a `state.get` result for `call`.
+
+    Freq comes from the dial (MHz), RST sent from the gear's path SNR
+    (only when that path SNR was set by `call`'s own reports) and RST
+    rcvd from `call`'s SNR; anything unknown is "".
+    """
+    state = state if isinstance(state, dict) else {}
+    rig = state.get("rig") or {}
+    freq = qso_log.format_freq_mhz(rig.get("dial_hz"))
+    gear = state.get("gear") or {}
     call = (call or "").strip().upper()
-    if call and plugin.call and call == plugin.call.strip().upper():
-        plugin.note("Log QSO: can't log your own callsign", tab="broadcast")
-        return
-    entry, error = qso_log.add_entry(plugin, call)
+    snr_from = (gear.get("snr_from") or "").strip().upper()
+    if snr_from == call:
+        rst_sent = qso_log.format_rst_db(gear.get("path_snr_db"))
+    else:
+        # The gear's path SNR is the weakest path across all live-heard
+        # stations, so it must not be shown as this contact's RST sent
+        # unless it was set by this station's own reports.
+        rst_sent = ""
+    rst_rcvd = ""
+    for st in state.get("stations") or []:
+        st = st if isinstance(st, dict) else {}
+        if (st.get("call") or "").strip().upper() == call:
+            rst_rcvd = qso_log.format_rst_db(st.get("snr_db"))
+            break
+    return freq, rst_sent, rst_rcvd
+
+
+def _finish_log_qso(plugin, call, freq, rst_sent, rst_rcvd):
+    """Add the entry (with its columns) and refresh the tab."""
+    entry, error = qso_log.add_entry(
+        plugin, call, freq=freq, rst_sent=rst_sent, rst_rcvd=rst_rcvd
+    )
     if error == "no-call":
         plugin.note("Log QSO: no callsign to log", tab="broadcast")
     elif error == "duplicate":
@@ -198,6 +225,40 @@ def _log_qso(plugin, call):
         plugin.note("Logged QSO with %s" % entry["call"], tab="broadcast")
     if TAB in plugin.open_tabs:
         plugin.update_tab(TAB, **_layout(plugin))
+
+
+def _log_qso(plugin, call):
+    """Log a QSO for the clicked callsign, then refresh the tab.
+
+    The frequency and the RST columns are read from the station with
+    `state.get` (the dial, the gear's path SNR and the heard station's
+    SNR). If the station cannot be read, the entry is logged with those
+    columns empty rather than filled with invented values.
+    """
+    call = (call or "").strip().upper()
+    if call and plugin.call and call == plugin.call.strip().upper():
+        plugin.note("Log QSO: can't log your own callsign", tab="broadcast")
+        return
+
+    def _unavailable(err):
+        # e.g. -32005 when the operator hasn't ticked "May read the
+        # station": log the contact with those columns empty.
+        plugin.log("Log QSO: station state unavailable: %s" % err)
+        _finish_log_qso(plugin, call, "", "", "")
+
+    try:
+        plugin.get_state(
+            ["rig", "gear", "stations"],
+            on_result=lambda result: _finish_log_qso(
+                plugin, call, *_state_values(call, result)
+            ),
+            on_error=_unavailable,
+        )
+    except Exception as e:
+        # A request can be refused before it is even sent (e.g. hello
+        # not answered yet); log the contact with the columns empty.
+        plugin.log("Log QSO: station state unavailable: %s" % e)
+        _finish_log_qso(plugin, call, "", "", "")
 
 
 def _export_adif(plugin):

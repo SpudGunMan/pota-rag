@@ -5,9 +5,13 @@ the rest of the plugin's state). Entries are shaped for POTA/ADIF export
 (see `adif_record` and `adif_text`); `export_adif` writes the current
 log to an ADIF file, ready for a new park.
 
-Ragtime exposes no frequency or RST data, so those columns are left
-empty rather than filled with invented values. Dates and times are UTC
-always.
+Freq (MHz) and the RST columns are filled from what the station shows
+when Ragtime may be read (`state.get`, with `desk`: "read" and the
+operator's tick): the dial for freq, the gear's path SNR for RST sent
+(only when it was set by the heard station's own reports) and the heard
+station's SNR for RST rcvd. Anything that is not known
+is left empty rather than filled with an invented value. Dates and
+times are UTC always.
 """
 
 import datetime
@@ -43,13 +47,37 @@ def _utc_parts(epoch):
     return dt.strftime("%Y%m%d"), dt.strftime("%H%M%S")
 
 
-def add_entry(plugin, call, now=None):
+def format_freq_mhz(hz):
+    """Hz as a MHz string for the log's "Freq (MHz)" column, "" when the
+    dial is not read (or the value is not a number)."""
+    try:
+        value = float(hz)
+    except (TypeError, ValueError):
+        return ""
+    if value <= 0:
+        return ""
+    return "%.3f" % (value / 1e6)
+
+
+def format_rst_db(db):
+    """SNR in dB as the RST column's string ("+8.0 dB"), "" when the
+    value is not a number."""
+    try:
+        value = float(db)
+    except (TypeError, ValueError):
+        return ""
+    return "%+.1f dB" % value
+
+
+def add_entry(plugin, call, now=None, freq="", rst_sent="", rst_rcvd=""):
     """Add one QSO entry for `call` (the other party).
 
-    Returns (entry, error): on success `error` is None and `entry` is the
-    new entry dict (also appended to `plugin.qsos`); on a duplicate (the
-    call is already logged today, UTC) `entry` is None and error is
-    "duplicate"; on an empty call `error` is "no-call".
+    `freq`, `rst_sent` and `rst_rcvd` are the already-formatted column
+    values ("" leaves the column empty). Returns (entry, error): on
+    success `error` is None and `entry` is the new entry dict (also
+    appended to `plugin.qsos`); on a duplicate (the call is already
+    logged today, UTC) `entry` is None and error is "duplicate"; on an
+    empty call `error` is "no-call".
     """
     call = _normalize_call(call)
     if not call:
@@ -66,9 +94,9 @@ def add_entry(plugin, call, now=None):
         "park_id": (plugin.park_id or "").strip().upper(),
         "band": "",
         "mode": MODE,
-        "freq": "",
-        "rst_sent": "",
-        "rst_rcvd": "",
+        "freq": (freq or "").strip(),
+        "rst_sent": (rst_sent or "").strip(),
+        "rst_rcvd": (rst_rcvd or "").strip(),
         "qso_date": qso_date,
         "time_on": time_on,
         "epoch": int(now),
