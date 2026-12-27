@@ -8,7 +8,7 @@
     "python3",
     "run.py"
   ],
-  "start": "when_needed",
+  "start": "with_ragtime",
   "uses": [
     "broadcast",
     "menu",

@@ -69,10 +69,13 @@ def started(tcase, **kwargs):
     """A plugin wired to a tiny fixture CSV, plus a fake end of the wire.
 
     `kwargs` go to FakeRagtime; `csv_url` (if given) is where the plugin
-    would download the CSV from, and `age_days` sets the fixture's age.
+    would download the CSV from, `age_days` sets the fixture's age, and
+    `tabs=False` makes the fake's hello answer say no tabs (as Ragtime
+    without tabs would).
     """
     csv_url = kwargs.pop("csv_url", None)
     age_days = kwargs.pop("age_days", None)
+    tabs = kwargs.pop("tabs", True)
     tmp, fixture = tmp_fixture(age_days=age_days)
     tcase.addCleanup(shutil.rmtree, tmp, True)
     plugin = make_plugin()
@@ -80,6 +83,16 @@ def started(tcase, **kwargs):
     if csv_url is not None:
         plugin.csv_url = csv_url
     fake = FakeRagtime(**kwargs)
+    if not tabs:
+        # Answer the hello the way a Ragtime without tabs would.
+        real_answer = fake._answer
+
+        def no_tabs(rid, result):
+            result = dict(result)
+            result["tabs"] = False
+            real_answer(rid, result)
+
+        fake._answer = no_tabs
     fake.attach(plugin)
     fake.pump()
     return fake, plugin
@@ -251,9 +264,10 @@ class ShowPotA(unittest.TestCase):
         )
 
     def test_show_pota_when_tabs_are_off_logs_and_opens_nothing(self):
-        fake, plugin = started(self, call="AG7EW", locator="CN85pm", app=APP)
-        # Ragtime without tabs: clear has_tabs and re-open
-        plugin.has_tabs = False
+        # Ragtime without tabs: the hello answer says so, so the tab
+        # auto-open at ready is refused too.
+        fake, plugin = started(self, call="AG7EW", locator="CN85pm", app=APP, tabs=False)
+        self.assertNotIn(TAB, fake.tabs)
         fake.raise_window()
         fake.pump()
         self.assertNotIn(TAB, fake.tabs)

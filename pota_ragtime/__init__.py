@@ -344,6 +344,8 @@ def make_plugin(**kwargs):
         ])
         _csv_freshness()
         _refresh_default(plugin, _nearest(plugin, count=1))
+        # Open the tab with Ragtime
+        _open_pota(plugin)
 
     @plugin.on_window_raise
     def show():
