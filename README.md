@@ -1,11 +1,8 @@
-# POTA (pota-ragtime)
+# POTA Activation Plugin for Ragtime
 
-A Ragtime plugin that logs and activates a POTA (Parks on the Air) park:
-it grabs the Ragtime location, lists the nearest POTA parks, and keeps a
+A [Ragtime](https://github.com/baitisj/ragtime) plugin that logs and activates a POTA (Parks on the Air) entity:
+It grabs the Ragtime location, lists the nearest POTA parks, and keeps a
 per-park QSO log with a 10-contact activation goal.
-
-# Development Release
-Early Test Release
 
 ## What it does
 
@@ -19,18 +16,8 @@ Early Test Release
 - "Log QSO" (the menu) adds a contact to the log. Entries are unique per
   callsign per park per UTC day: the same callsign at a different park is
   allowed, the same callsign at the same park is rejected for that UTC day.
-  The log may contain contacts across multiple parks — e.g. 30 entries could
-  be 3 parks with the same callsign in each, or multiple other callsigns.
-- Contacts log with the date, call, freq and RST columns filled in from the
+- Contacts log with the date, call, freq and SNR(RST) columns filled in from the
   station state when it can be read (dial for freq, gear path SNR for RST
   sent, heard-station SNR for RST rcvd); anything unknown is left empty.
 - "Export ADIF" writes one ADIF file per park in the log (e.g.
   `20261128_US-TEST1_AG7EW.adi`), then clears the log.
-
-## Development
-
-Run the tests from the repo root:
-
-```sh
-python3 -m unittest discover -s tests -v
-```
