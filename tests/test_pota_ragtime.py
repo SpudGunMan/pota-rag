@@ -141,7 +141,7 @@ class Framework(unittest.TestCase):
         fake, plugin = started(self, call="AG7EW", locator="CN85pm", app=APP)
         self.assertEqual(
             fake.hello,
-            {"api": 1, "app": APP, "name": "POTA", "version": "0.3.0", "max_data": 32},
+            {"api": 1, "app": APP, "name": "POTA", "version": "0.4.0", "max_data": 32},
         )
         self.assertEqual(
             fake.menu,
@@ -227,14 +227,15 @@ class ShowPotA(unittest.TestCase):
         self.assertIsNotNone(table)
         self.assertEqual(table["id"], "nearest")
         self.assertEqual(
-            [c["label"] for c in table["columns"]], ["Park", "Grid", "km", "Ref"]
+            [c["label"] for c in table["columns"]],
+            ["Park", "Grid", "km", "Ref", "Activations"],
         )
         self.assertEqual(len(table["rows"]), 3)
         first, second, third = table["rows"]
         self.assertEqual(first["id"], "US-TEST1")
-        self.assertEqual(first["cells"], ["Nearby Park", "CN85pm", "2.4", "US-TEST1"])
-        self.assertEqual(second["cells"], ["Mid Park", "CN85pm", "24.4", "US-TEST2"])
-        self.assertEqual(third["cells"], ["Far Park", "CN85pm", "74.5", "US-TEST3"])
+        self.assertEqual(first["cells"], ["Nearby Park", "CN85pm", "2.4", "US-TEST1", "0/10"])
+        self.assertEqual(second["cells"], ["Mid Park", "CN85pm", "24.4", "US-TEST2", "0/10"])
+        self.assertEqual(third["cells"], ["Far Park", "CN85pm", "74.5", "US-TEST3", "0/10"])
 
     def test_refresh_re_lays_out_the_tab(self):
         fake, plugin = started(self, call="AG7EW", locator="CN85pm", app=APP)
@@ -433,13 +434,19 @@ class DefaultParkId(unittest.TestCase):
         self.assertTrue(plugin.park_id_manual)
         self.assertIn("Nearby Park (US-TEST1)", toolbar_labels(fake.tabs[TAB]))
 
-    def test_single_click_on_a_row_does_not_set_the_park_id(self):
+    def test_single_click_on_a_row_sets_the_park_id(self):
         fake, plugin = started(self, call="AG7EW", locator="CN85pm", app=APP)
         open_tab(fake)
         fake.control(TAB, "nearest", "US-TEST2", "pick")
         fake.pump()
-        self.assertEqual(plugin.park_id, "US-TEST1")
-        self.assertFalse(plugin.park_id_manual)
+        self.assertEqual(plugin.park_id, "US-TEST2")
+        self.assertTrue(plugin.park_id_manual)
+        tab = fake.tabs[TAB]
+        self.assertEqual(
+            tab["status"], "AG7EW · CN85pm · Park US-TEST2 · POTA: Not Activated (0/10)"
+        )
+        self.assertIn("Mid Park (US-TEST2)", toolbar_labels(tab))
+        self.assertEqual(bottom_entries(tab)[0]["value"], "US-TEST2 · Mid Park")
 
     def test_manual_clear_then_station_change_keeps_it_cleared(self):
         fake, plugin = started(self, call="AG7EW", locator="CN85pm", app=APP)
@@ -678,7 +685,7 @@ class QsoLog(unittest.TestCase):
         self.assertEqual(entry["mode"], "PSK")
         self.assertEqual(entry["qso_date"], "20261128")
         self.assertEqual(entry["time_on"], "223000")
-        self.assertEqual(fake.notes[-1][1], "Logged QSO with N0CALL")
+        self.assertEqual(fake.notes[-1][1], "Logged QSO with N0CALL (US-TEST1)")
         table = qso_table(fake.tabs[TAB])
         self.assertIsNotNone(table)
         self.assertEqual([c["label"] for c in table["columns"]], ["Call", "UTC", "Freq (MHz)", "RST sent", "RST rcvd", "Park"])
@@ -695,7 +702,7 @@ class QsoLog(unittest.TestCase):
         fake.invoke_menu("log-qso", "N0CALL")
         fake.pump()
         self.assertEqual(len(plugin.qsos), 1)
-        self.assertEqual(fake.notes[-1][1], "Log QSO: N0CALL already logged today (UTC)")
+        self.assertEqual(fake.notes[-1][1], "Log QSO: N0CALL already logged today (UTC) at US-TEST1")
         table = qso_table(fake.tabs[TAB])
         self.assertEqual(len(table["rows"]), 1)
 
@@ -767,7 +774,7 @@ class QsoLog(unittest.TestCase):
         self.assertEqual(entry["freq"], "7.110")
         self.assertEqual(entry["rst_sent"], "+8.0 dB")
         self.assertEqual(entry["rst_rcvd"], "+6.5 dB")
-        self.assertEqual(fake.notes[-1][1], "Logged QSO with N0CALL")
+        self.assertEqual(fake.notes[-1][1], "Logged QSO with N0CALL (US-TEST1)")
         table = qso_table(fake.tabs[TAB])
         self.assertEqual(len(table["rows"]), 1)
         self.assertEqual(
@@ -866,6 +873,68 @@ class QsoLog(unittest.TestCase):
         fake.invoke_menu("log-qso", "N0CALL")
         fake.pump()
         self.assertEqual(plugin.qsos[0]["rst_rcvd"], "")
+
+    def test_same_callsign_is_allowed_at_a_different_park(self):
+        fake, plugin = started(self, call="AG7EW", locator="CN85pm", app=APP)
+        open_tab(fake)
+        fake.invoke_menu("log-qso", "N0CALL")
+        fake.pump()
+        fake.control(TAB, "nearest", "US-TEST2", "pick")
+        fake.pump()
+        fake.invoke_menu("log-qso", "N0CALL")
+        fake.pump()
+        self.assertEqual(len(plugin.qsos), 2)
+        self.assertEqual(plugin.qsos[0]["park_id"], "US-TEST1")
+        self.assertEqual(plugin.qsos[1]["park_id"], "US-TEST2")
+        table = side_table(fake.tabs[TAB])
+        rows = {row["id"]: row["cells"][-1] for row in table["rows"]}
+        self.assertEqual(rows["US-TEST1"], "1/10")
+        self.assertEqual(rows["US-TEST2"], "1/10")
+        self.assertEqual(
+            fake.tabs[TAB]["status"],
+            "AG7EW · CN85pm · Park US-TEST2 · POTA: Not Activated (1/10)",
+        )
+
+    def test_per_park_progress_column_and_status(self):
+        fake, plugin = started(self, call="AG7EW", locator="CN85pm", app=APP)
+        open_tab(fake)
+        for i in range(3):
+            fake.invoke_menu("log-qso", "KB1AA%d" % i)
+            fake.pump()
+        self.assertIn("POTA: Not Activated (3/10)", fake.tabs[TAB]["status"])
+        table = side_table(fake.tabs[TAB])
+        rows = {row["id"]: row["cells"][-1] for row in table["rows"]}
+        self.assertEqual(rows["US-TEST1"], "3/10")
+        self.assertEqual(rows["US-TEST2"], "0/10")
+        fake.control(TAB, "nearest", "US-TEST2", "pick")
+        fake.pump()
+        fake.invoke_menu("log-qso", "KB1AA10")
+        fake.pump()
+        self.assertIn("POTA: Not Activated (1/10)", fake.tabs[TAB]["status"])
+        table = side_table(fake.tabs[TAB])
+        rows = {row["id"]: row["cells"][-1] for row in table["rows"]}
+        self.assertEqual(rows["US-TEST1"], "3/10")
+        self.assertEqual(rows["US-TEST2"], "1/10")
+
+    def test_thirty_contacts_across_three_parks(self):
+        fake, plugin = started(self, call="AG7EW", locator="CN85pm", app=APP)
+        open_tab(fake)
+        for park in ["US-TEST1", "US-TEST2", "US-TEST3"]:
+            fake.control(TAB, "nearest", park, "pick")
+            fake.pump()
+            for i in range(10):
+                fake.invoke_menu("log-qso", "KB1AA%d" % i)
+                fake.pump()
+        self.assertEqual(len(plugin.qsos), 30)
+        for park in ["US-TEST1", "US-TEST2", "US-TEST3"]:
+            self.assertEqual(
+                sum(1 for e in plugin.qsos if e["park_id"] == park), 10
+            )
+        table = side_table(fake.tabs[TAB])
+        rows = {row["id"]: row["cells"][-1] for row in table["rows"]}
+        self.assertEqual(rows["US-TEST1"], "Activated")
+        self.assertEqual(rows["US-TEST2"], "Activated")
+        self.assertEqual(rows["US-TEST3"], "Activated")
 
     def test_format_helpers(self):
         from pota_ragtime import qso_log
@@ -1022,3 +1091,54 @@ class ExportAdif(unittest.TestCase):
         self.assertEqual(plugin.qsos[0]["call"], "N0CALL")
         table = qso_table(fake.tabs[TAB])
         self.assertEqual(len(table["rows"]), 1)
+
+    def test_multi_park_export_writes_one_file_per_park(self):
+        fake, plugin = started(self, call="AG7EW", locator="CN85pm", app=APP)
+        export_dir = self._tmp_export_dir()
+        plugin.export_dir = export_dir
+        open_tab(fake)
+        fake.invoke_menu("log-qso", "N0CALL")
+        fake.invoke_menu("log-qso", "KB1AA2")
+        fake.pump()
+        fake.control(TAB, "nearest", "US-TEST2", "pick")
+        fake.pump()
+        fake.invoke_menu("log-qso", "N0CALL")
+        fake.pump()
+        fake.control(TAB, "export-adif", None, "")
+        fake.pump()
+        path1 = os.path.join(export_dir, "20261128_US-TEST1_AG7EW.adi")
+        path2 = os.path.join(export_dir, "20261128_US-TEST2_AG7EW.adi")
+        self.assertTrue(os.path.isfile(path1))
+        self.assertTrue(os.path.isfile(path2))
+        text1 = read_text(path1)
+        self.assertIn("<CALL:6>N0CALL", text1)
+        self.assertIn("<CALL:6>KB1AA2", text1)
+        self.assertEqual(text1.count("<EOR>"), 2)
+        text2 = read_text(path2)
+        self.assertIn("<CALL:6>N0CALL", text2)
+        self.assertEqual(text2.count("<EOR>"), 1)
+        self.assertEqual(
+            fake.notes[-1][1],
+            "Exported 3 contacts to 20261128_US-TEST1_AG7EW.adi, 20261128_US-TEST2_AG7EW.adi",
+        )
+        self.assertEqual(plugin.qsos, [])
+
+    def test_thirty_contacts_export_as_three_files(self):
+        fake, plugin = started(self, call="AG7EW", locator="CN85pm", app=APP)
+        export_dir = self._tmp_export_dir()
+        plugin.export_dir = export_dir
+        open_tab(fake)
+        for park in ["US-TEST1", "US-TEST2", "US-TEST3"]:
+            fake.control(TAB, "nearest", park, "pick")
+            fake.pump()
+            for i in range(10):
+                fake.invoke_menu("log-qso", "KB1AA%d" % i)
+                fake.pump()
+        self.assertEqual(len(plugin.qsos), 30)
+        fake.control(TAB, "export-adif", None, "")
+        fake.pump()
+        for park in ["US-TEST1", "US-TEST2", "US-TEST3"]:
+            path = os.path.join(export_dir, "20261128_%s_AG7EW.adi" % park)
+            self.assertTrue(os.path.isfile(path))
+            self.assertEqual(read_text(path).count("<EOR>"), 10)
+        self.assertEqual(len(plugin.qsos), 0)

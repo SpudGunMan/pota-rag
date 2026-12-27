@@ -26,10 +26,10 @@ from .parks import (
 
 APP = 0xF001
 NAME = "POTA"
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 TAB = "pota"
 
-_COLUMNS = [ui.column("Park"), ui.column("Grid"), ui.column("km", "right"), ui.column("Ref")]
+_COLUMNS = [ui.column("Park"), ui.column("Grid"), ui.column("km", "right"), ui.column("Ref"), ui.column("Activations")]
 
 _QSO_COLUMNS = [
     ui.column("Call"),
@@ -106,7 +106,7 @@ def _status(plugin):
     parts = [plugin.call or "?", current_locator(plugin) or "(no locator)"]
     if plugin.park_id:
         parts.append("Park %s" % plugin.park_id)
-    parts.append(qso_log.status_text(plugin.qsos))
+    parts.append(qso_log.status_text(qso_log.park_count(plugin.qsos, plugin.park_id)))
     return " · ".join(parts)
 
 
@@ -123,6 +123,7 @@ def _layout(plugin):
             p["grid"] or "?",
             "%.1f" % p["km"],
             p["reference"] or "?",
+            qso_log.progress_text(qso_log.park_count(plugin.qsos, p["reference"])),
         )
         for i, p in enumerate(nearest)
     ]
@@ -220,9 +221,15 @@ def _finish_log_qso(plugin, call, freq, rst_sent, rst_rcvd):
     if error == "no-call":
         plugin.note("Log QSO: no callsign to log", tab="broadcast")
     elif error == "duplicate":
-        plugin.note("Log QSO: %s already logged today (UTC)" % call, tab="broadcast")
+        plugin.note(
+            "Log QSO: %s already logged today (UTC) at %s" % (call, plugin.park_id or "(no park)"),
+            tab="broadcast",
+        )
     else:
-        plugin.note("Logged QSO with %s" % entry["call"], tab="broadcast")
+        plugin.note(
+            "Logged QSO with %s (%s)" % (entry["call"], entry["park_id"] or "(no park)"),
+            tab="broadcast",
+        )
     if TAB in plugin.open_tabs:
         plugin.update_tab(TAB, **_layout(plugin))
 
@@ -262,13 +269,14 @@ def _log_qso(plugin, call):
 
 
 def _export_adif(plugin):
-    """Export the current log to an ADIF file, then clear it for a new park.
+    """Export the current log to one ADIF file per park, then clear it
+    for a new park.
 
-    The file is written first, so a failed write never loses the log;
+    The files are written first, so a failed write never loses the log;
     only a successful export clears it.
     """
     try:
-        path, error = qso_log.export_adif(plugin)
+        paths, error = qso_log.export_adif(plugin)
     except OSError as e:
         plugin.note("Export ADIF failed: %s" % e, tab="broadcast")
         if TAB in plugin.open_tabs:
@@ -278,9 +286,10 @@ def _export_adif(plugin):
         plugin.note("Export ADIF: nothing to export", tab="broadcast")
     else:
         n = len(plugin.qsos)
+        names = ", ".join(os.path.basename(p) for p in paths)
         plugin.note(
             "Exported %d contact%s to %s"
-            % (n, "" if n == 1 else "s", os.path.basename(path)),
+            % (n, "" if n == 1 else "s", names),
             tab="broadcast",
         )
         plugin.qsos = []
@@ -390,8 +399,9 @@ def make_plugin(**kwargs):
             # place) and refresh the status line, the local-park line
             # and the entry's value together.
             plugin.update_tab(TAB, **_layout(plugin))
-        elif control_id == "nearest" and what == "open":
-            # A double click on a park row makes it the current park.
+        elif control_id == "nearest" and what in ("pick", "open"):
+            # A click on a park row (single click, or double click)
+            # makes it the current park.
             for p in _nearest(plugin, count=5):
                 if p["reference"] and p["reference"] == value:
                     plugin.park_id = p["reference"]

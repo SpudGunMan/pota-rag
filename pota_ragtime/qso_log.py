@@ -1,9 +1,9 @@
 """The POTA QSO log.
 
-One entry per callsign per UTC day, kept in memory for the session (like
-the rest of the plugin's state). Entries are shaped for POTA/ADIF export
-(see `adif_record` and `adif_text`); `export_adif` writes the current
-log to an ADIF file, ready for a new park.
+One entry per callsign per park per UTC day, kept in memory for the
+session (like the rest of the plugin's state). Entries are shaped for
+POTA/ADIF export (see `adif_record` and `adif_text`); `export_adif`
+writes the current log to one ADIF file per park, ready for a new park.
 
 Freq (MHz) and the RST columns are filled from what the station shows
 when Ragtime may be read (`state.get`, with `desk`: "read" and the
@@ -76,8 +76,8 @@ def add_entry(plugin, call, now=None, freq="", rst_sent="", rst_rcvd=""):
     values ("" leaves the column empty). Returns (entry, error): on
     success `error` is None and `entry` is the new entry dict (also
     appended to `plugin.qsos`); on a duplicate (the call is already
-    logged today, UTC) `entry` is None and error is "duplicate"; on an
-    empty call `error` is "no-call".
+    logged today, UTC, at this park) `entry` is None and error is
+    "duplicate"; on an empty call `error` is "no-call".
     """
     call = _normalize_call(call)
     if not call:
@@ -85,13 +85,15 @@ def add_entry(plugin, call, now=None, freq="", rst_sent="", rst_rcvd=""):
     if now is None:
         now = _now_epoch(plugin)
     qso_date, time_on = _utc_parts(now)
+    park_id = (plugin.park_id or "").strip().upper()
     for entry in plugin.qsos:
-        if entry["call"] == call and entry["qso_date"] == qso_date:
+        if (entry["call"] == call and entry["park_id"] == park_id
+                and entry["qso_date"] == qso_date):
             return None, "duplicate"
     entry = {
         "call": call,
         "operator": _normalize_call(plugin.call),
-        "park_id": (plugin.park_id or "").strip().upper(),
+        "park_id": park_id,
         "band": "",
         "mode": MODE,
         "freq": (freq or "").strip(),
@@ -105,13 +107,33 @@ def add_entry(plugin, call, now=None, freq="", rst_sent="", rst_rcvd=""):
     return entry, None
 
 
-def status_text(qsos, after=ACTIVATE_AFTER):
-    """The activation status line: "Not Activated" until `after` entries,
-    then "Activated" with the total contact count."""
-    n = len(qsos)
-    if n < after:
-        return "POTA: Not Activated (%d/%d)" % (n, after)
-    return "POTA: Activated · %d contacts" % n
+def park_count(qsos, park_id):
+    """How many logged contacts are for `park_id`."""
+    park_id = (park_id or "").strip().upper()
+    return sum(1 for e in qsos
+               if (e.get("park_id") or "").strip().upper() == park_id)
+
+
+def status_text(count, after=ACTIVATE_AFTER):
+    """The activation status line for one park: "Not Activated" until
+    `after` contacts, then "Activated" with the contact count."""
+    if count < after:
+        return "POTA: Not Activated (%d/%d)" % (count, after)
+    return "POTA: Activated · %d contacts" % count
+
+
+def progress_text(count, after=ACTIVATE_AFTER):
+    """Compact per-park progress for the parks table: "3/10", or
+    "Activated" once the park has `after` contacts."""
+    if count < after:
+        return "%d/%d" % (count, after)
+    return "Activated"
+
+
+def park_progress(qsos, park_id):
+    """(count, text) for `park_id`: the contact count and its progress."""
+    count = park_count(qsos, park_id)
+    return count, progress_text(count)
 
 
 def utc_label(entry):
@@ -194,13 +216,15 @@ def export_dir(plugin):
     return os.path.join(plugin.plugin_dir, "data", "exports")
 
 
-def export_filename(plugin, now=None):
+def export_filename(plugin, park_id=None, now=None):
     """<UTC-date>_<park>_<operator>.adi (parkpilot-style), the export-time
-    UTC date."""
+    UTC date. `park_id` defaults to the plugin's current park."""
     if now is None:
         now = _now_epoch(plugin)
     date, _ = _utc_parts(now)
-    park = (plugin.park_id or "").strip()
+    if park_id is None:
+        park_id = plugin.park_id
+    park = (park_id or "").strip()
     operator = (plugin.call or "").strip()
     return "%s_%s_%s.adi" % (
         _slugify_filename_part(date),
@@ -210,19 +234,26 @@ def export_filename(plugin, now=None):
 
 
 def export_adif(plugin, now=None):
-    """Write the current log to an ADIF file (atomically).
+    """Write the current log to one ADIF file per park (atomically).
 
-    Returns (path, error): `error` is "empty" when the log has no entries
-    (nothing is written); otherwise `error` is None and `path` is the file.
-    Raises OSError if the file cannot be written.
+    Returns (paths, error): `error` is "empty" when the log has no
+    entries (nothing is written); otherwise `error` is None and `paths`
+    is the list of files written, one per park present in the log.
+    Raises OSError if a file cannot be written.
     """
     if not plugin.qsos:
-        return None, "empty"
+        return [], "empty"
     d = export_dir(plugin)
     os.makedirs(d, exist_ok=True)
-    path = os.path.join(d, export_filename(plugin, now))
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        f.write(adif_text(plugin.qsos))
-    os.replace(tmp, path)
-    return path, None
+    groups = {}
+    for entry in plugin.qsos:
+        groups.setdefault((entry.get("park_id") or "").strip().upper(), []).append(entry)
+    paths = []
+    for park_id, entries in groups.items():
+        path = os.path.join(d, export_filename(plugin, park_id, now))
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(adif_text(entries))
+        os.replace(tmp, path)
+        paths.append(path)
+    return paths, None
